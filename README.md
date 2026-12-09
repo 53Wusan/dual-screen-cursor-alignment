@@ -8,7 +8,7 @@
 
 ## 下载与使用
 
-从 [GitHub Releases](https://github.com/53Wusan/dual-screen-cursor-alignment/releases/latest) 下载 `DualScreenCursorAlignment-v1.0.0-win-x64.zip`，解压并运行 `DualScreenCursorAlignment.exe`。适用于 Windows x64，需要 .NET Framework 4.8。当前版本在 Windows 11 x64 的左右双屏扩展桌面上验证。
+从 [GitHub Releases](https://github.com/53Wusan/dual-screen-cursor-alignment/releases/latest) 下载 `DualScreenCursorAlignment-版本号-win-x64.zip`，解压并运行 `DualScreenCursorAlignment.exe`。适用于 Windows x64，需要 .NET Framework 4.8。当前版本在 Windows 11 x64 的左右双屏扩展桌面上验证。
 
 在 Windows 显示设置里选择「扩展这些显示器」。让两块屏左右相邻，且边缘有一段重叠。若旧版仍在运行，先用它的托盘菜单退出，再打开新版。旧校准可继续使用。
 
@@ -26,6 +26,10 @@
 两屏上的配对点应当**离桌面一样高**。例如左屏从顶部数到约三分之一的位置，水平移过去，可能落在右屏从顶部数到一半的位置。按眼前的水平线找点即可，离边框的横向距离不影响计算。
 
 校准完成后会自动保存并启用。用 **Ctrl + Alt + F9** 暂停或恢复。右下角 **EN / CN** 可切换界面与托盘菜单语言。关闭窗口会收进托盘，彻底结束运行请在托盘菜单中选「退出」。
+
+### 登录 Windows 时自动启动
+
+勾选窗口底部或托盘菜单的 **登录 Windows 时启动**。下次登录当前 Windows 账号时，程序会直接进入托盘并加载已保存的校准。取消勾选即可关闭。若移动了 EXE，请从新位置运行并重新勾选。
 
 ## 原理与占用
 
@@ -77,6 +81,10 @@ Pick two widely spaced horizontal lines within the height physically shared by t
 Each matching pair should be **the same height above your desk**. A point one-third down the left screen might be halfway down the right screen. The horizontal distance from the bezel is irrelevant.
 
 Calibration is saved and enabled after step 4. Press **Ctrl + Alt + F9** to pause or resume. Use **EN / CN** in the bottom right to switch the interface and tray menu language. Closing the window sends it to the tray. Select **Exit** in the tray menu to stop the app.
+
+### Start with Windows
+
+Select **Start when I sign in to Windows** in the window or tray menu. At your next Windows sign-in the app opens in the tray and loads your saved calibration. Clear the option to turn it off. If you move the EXE, run it from its new location and enable the option again.
 
 ### Implementation and footprint
 

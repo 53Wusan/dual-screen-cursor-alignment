@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Security;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 [assembly: AssemblyTitle(Program.Title)]
 [assembly: AssemblyProduct(Program.Title)]
@@ -14,25 +15,30 @@ using System.Windows.Forms;
 internal static class Program
 {
     internal const string Title = "双屏鼠标对齐 · Dual Screen Cursor Alignment";
-    internal const string Version = "1.0.0";
+    internal const string Version = "1.0.1";
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        bool startInTray = Array.IndexOf(args, "--startup") >= 0;
         bool first;
         using (var instance = new Mutex(true, @"Local\DualScreenCursorAlignment", out first))
         {
             if (!first)
             {
-                MessageBox.Show("工具已在运行，请在任务栏通知区域打开。\nAlready running. Look for it in the notification area.", Title);
+                if (!startInTray)
+                    MessageBox.Show("工具已在运行，请在任务栏通知区域打开。\nAlready running. Look for it in the notification area.", Title);
                 return;
             }
 
             using (var window = new AlignmentWindow())
             {
-                Application.Run(window);
+                window.FormClosed += delegate { Application.ExitThread(); };
+                window.Initialize();
+                if (!startInTray) window.Show();
+                Application.Run();
             }
         }
     }
@@ -40,6 +46,8 @@ internal static class Program
 
 internal sealed class AlignmentWindow : Form
 {
+    private const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string StartupName = "DualScreenCursorAlignment";
     private const int CaptureHotkey = 1;
     private const int ToggleHotkey = 2;
     private static readonly string SettingsPath = Path.Combine(
@@ -53,6 +61,8 @@ internal sealed class AlignmentWindow : Form
     private readonly Button calibrate = new Button();
     private readonly Button toggle = new Button();
     private readonly Button language = new Button();
+    private readonly CheckBox startup = new CheckBox();
+    private readonly ToolStripMenuItem trayStartup = new ToolStripMenuItem();
     private readonly ToolStripMenuItem trayOpen = new ToolStripMenuItem();
     private readonly ToolStripMenuItem trayExit = new ToolStripMenuItem();
     private readonly Icon appIcon;
@@ -62,6 +72,12 @@ internal sealed class AlignmentWindow : Form
     private readonly int[] samples = new int[4];
     private int sampleIndex = -1;
     private bool exiting, toggleRegistered, wasEnabled, english;
+    private bool enableWhenDisplaysReady;
+
+    private static string StartupCommand
+    {
+        get { return "\"" + Application.ExecutablePath + "\" --startup"; }
+    }
     private DisplayPair pair;
     private Alignment alignment;
     private MouseHook hook;
@@ -74,12 +90,13 @@ internal sealed class AlignmentWindow : Form
         Font = new Font("Segoe UI", 10);
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(640, 320);
-        MinimumSize = new Size(620, 335);
+        ClientSize = new Size(640, 350);
+        MinimumSize = new Size(620, 365);
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), RowCount = 3, ColumnCount = 1 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), RowCount = 4, ColumnCount = 1 };
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         status.AutoSize = true;
         instructions.Dock = DockStyle.Fill;
@@ -104,32 +121,39 @@ internal sealed class AlignmentWindow : Form
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         footer.Controls.Add(buttons, 0, 0);
         footer.Controls.Add(language, 1, 0);
-        layout.Controls.Add(footer, 0, 2);
+        startup.AutoSize = true;
+        startup.Margin = new Padding(3, 0, 3, 8);
+        startup.Click += delegate { SetStartup(startup.Checked); };
+        layout.Controls.Add(startup, 0, 2);
+        layout.Controls.Add(footer, 0, 3);
         Controls.Add(layout);
 
         trayOpen.Click += delegate { ShowWindow(); };
         trayToggle.Click += delegate { Toggle(); };
         trayExit.Click += delegate { exiting = true; Close(); };
-        trayMenu.Items.AddRange(new ToolStripItem[] { trayOpen, trayToggle, trayExit });
+        trayStartup.Click += delegate { SetStartup(!trayStartup.Checked); };
+        trayMenu.Items.AddRange(new ToolStripItem[] { trayOpen, trayToggle, trayStartup, trayExit });
         tray = new NotifyIcon { Icon = Icon, ContextMenuStrip = trayMenu, Visible = true };
         tray.DoubleClick += delegate { ShowWindow(); };
     }
 
-    protected override void OnLoad(EventArgs e)
+    internal void Initialize()
     {
-        base.OnLoad(e);
         english = !Thread.CurrentThread.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.Ordinal);
         try { english = File.ReadAllText(LanguagePath).Trim() == "en"; }
         catch (Exception error) { if (!IsFileError(error)) throw; }
         toggleRegistered = Native.RegisterHotKey(Handle, ToggleHotkey, 0x4003, (uint)Keys.F9);
         pair = DisplayPair.Read();
+        enableWhenDisplaysReady = pair == null;
         alignment = ReadAlignment(pair);
+        ReadStartup();
         if (alignment != null) Enable();
         else UpdateUi();
     }
 
     private void ShowWindow()
     {
+        ReadStartup();
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
@@ -157,6 +181,7 @@ internal sealed class AlignmentWindow : Form
         tray.Text = TextFor("双屏鼠标对齐", "Dual Screen Cursor Alignment") + " · " + status.Text;
         trayOpen.Text = TextFor("打开 / 校准", "Open / Calibrate");
         trayExit.Text = TextFor("退出", "Exit");
+        startup.Text = trayStartup.Text = TextFor("登录 Windows 时启动", "Start when I sign in to Windows");
         language.AccessibleName = TextFor("切换到英文", "Switch to Chinese");
         calibrate.Text = sampleIndex < 0 ? TextFor("开始校准", "Start calibration") : TextFor("取消校准", "Cancel calibration");
         toggle.Text = trayToggle.Text = hook == null ? TextFor("启用鼠标对齐", "Enable alignment") : TextFor("暂停鼠标对齐", "Pause alignment");
@@ -172,6 +197,39 @@ internal sealed class AlignmentWindow : Form
                 ? TextFor("校准需要两条穿过两块屏幕的水平线。请在两块屏实际重叠的高度范围内，选一条靠上、一条靠下的线。每条线将在左右屏各取一个点。",
                     "Calibration uses two horizontal lines across the screens. Pick one high line and one low line within their shared physical height. You’ll mark one point per screen on each line.")
                 : TextFor("从左屏不同高度水平划到右屏，再反向试一次。", "Move across the screen boundary at different heights, then test in the other direction.") + shortcut);
+    }
+
+    private void ReadStartup()
+    {
+        try
+        {
+            using (var key = Registry.CurrentUser.OpenSubKey(StartupKey))
+                startup.Checked = trayStartup.Checked = key != null &&
+                    string.Equals(key.GetValue(StartupName) as string, StartupCommand, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception error) { if (!IsFileError(error)) throw; }
+    }
+
+    private void SetStartup(bool enabled)
+    {
+        try
+        {
+            if (enabled && StartupCommand.Length > 260)
+                throw new IOException(TextFor("程序路径过长。请将 EXE 移到路径更短的位置。", "The executable path is too long. Move the EXE to a shorter path."));
+            using (var key = Registry.CurrentUser.CreateSubKey(StartupKey))
+            {
+                if (enabled) key.SetValue(StartupName, StartupCommand, RegistryValueKind.String);
+                else key.DeleteValue(StartupName, false);
+            }
+            startup.Checked = trayStartup.Checked = enabled;
+        }
+        catch (Exception error)
+        {
+            if (!IsFileError(error)) throw;
+            startup.Checked = trayStartup.Checked;
+            MessageBox.Show(TextFor("无法更改登录时启动设置。", "Could not change the sign-in startup setting.") +
+                Environment.NewLine + error.Message, Program.Title);
+        }
     }
 
     private void Enable()
@@ -294,6 +352,7 @@ internal sealed class AlignmentWindow : Form
             return;
         }
 
+        enableWhenDisplaysReady = false;
         alignment = next;
         Enable();
         try { SaveAlignment(next); }
@@ -347,7 +406,11 @@ internal sealed class AlignmentWindow : Form
         StopCapture();
         pair = next;
         alignment = ReadAlignment(pair);
-        if (resume && alignment != null) Enable();
+        if ((resume || enableWhenDisplaysReady) && alignment != null)
+        {
+            enableWhenDisplaysReady = false;
+            Enable();
+        }
         else UpdateUi();
     }
 
